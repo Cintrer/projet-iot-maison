@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Journal de Bord — Sunny IoT</title>
+  <link href="https://fonts.googleapis.com/css2?family=Bangers&family=Cinzel:wght@700;900&family=IBM+Plex+Mono:wght@500;700&family=Inter:wght@500;700&display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.0/Sortable.min.js"></script>
+  <style>
+    :root {
+      --paper: #f3e6c8; --paper-dark: #e6d3ab; --ink: #24180e;
+      --red: #b91c1c; --sea: #1d4e68; --gold: #d99b16; --ok: #15803d;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Inter', sans-serif; background: var(--paper);
+      background-image: radial-gradient(rgba(36,24,14,.06) 1px, transparent 1px),
+                        linear-gradient(120deg, rgba(185,28,28,.04), transparent 40%);
+      background-size: 22px 22px, 100% 100%;
+      color: var(--ink); min-height: 100vh; display: grid; grid-template-columns: 310px 1fr;
+    }
+
+    /* COLONNE GAUCHE */
+    aside {
+      background: var(--ink); color: var(--paper); padding: 22px 18px;
+      display: flex; flex-direction: column; gap: 18px; border-right: 4px solid var(--red);
+    }
+    .logo { display: flex; align-items: center; gap: 12px; padding-bottom: 14px; border-bottom: 2px dashed rgba(243,230,200,.25); }
+    .logo h1 { font-family: 'Cinzel', serif; font-size: 1.25rem; line-height: 1.1; color: #f4c430; }
+    .logo small { font-family: 'IBM Plex Mono', monospace; font-size: .7rem; color: #d6c39c; }
+
+    .conn-bar {
+      display: flex; justify-content: space-between; font-family: 'IBM Plex Mono', monospace;
+      font-size: .74rem; background: rgba(255,255,255,.06); padding: 8px 10px; border-left: 3px solid var(--gold);
+    }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #ef4444; margin-right: 5px; }
+    .dot.on { background: #22c55e; }
+
+    .ctrl-group h3 { font-family: 'Cinzel', serif; font-size: .8rem; letter-spacing: 1px; color: #f4c430; margin-bottom: 8px; text-transform: uppercase; }
+    button {
+      width: 100%; padding: 11px; font-family: 'Cinzel', serif; font-weight: 700; font-size: .84rem;
+      cursor: pointer; border: 2px solid var(--paper); background: #f4c430; color: var(--ink); margin-bottom: 8px;
+    }
+    button:active:not(:disabled) { transform: translate(2px, 2px); }
+    button.armed { background: #22c55e; border-color: #dcfce7; }
+    button.stop { background: var(--red); color: var(--paper); border-color: #fecaca; }
+    button:disabled { opacity: .35; cursor: not-allowed; }
+
+    .range-wrap { font-family: 'IBM Plex Mono', monospace; font-size: .76rem; margin-top: 4px; }
+    input[type=range] { width: 100%; accent-color: #f4c430; margin-top: 4px; }
+    input[type=range]:disabled { opacity: .35; cursor: not-allowed; }
+
+    .lcd-screen {
+      background: #1a2e1a; color: #b7f587; border: 3px solid #3f3f46;
+      padding: 10px; font-family: 'IBM Plex Mono', monospace; font-size: .76rem; line-height: 1.5;
+    }
+
+    .crew-list, .toggle-list { display: flex; flex-direction: column; gap: 6px; font-size: .8rem; }
+    .crew-row { display: flex; justify-content: space-between; border-bottom: 1px solid rgba(243,230,200,.14); padding-bottom: 4px; }
+    .st { font-family: 'IBM Plex Mono', monospace; font-weight: 700; font-size: .72rem; color: #f87171; }
+    .st.ok { color: #4ade80; }
+    .toggle-list label { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: .8rem; color: #e7d8b9; }
+    .toggle-list input { accent-color: #f4c430; cursor: pointer; }
+
+    /* ZONE PRINCIPALE */
+    main { padding: 24px 28px; display: flex; flex-direction: column; gap: 20px; }
+    .alert-banner {
+      display: none; background: var(--red); color: var(--paper); font-family: 'Bangers', cursive;
+      font-size: 1.8rem; letter-spacing: 2px; text-align: center; padding: 10px;
+      border: 3px solid var(--ink); box-shadow: 5px 5px 0 var(--ink);
+    }
+    .alert-banner.show { display: block; }
+
+    .widget-zone { display: flex; flex-direction: column; gap: 22px; }
+    .hidden { display: none !important; }
+
+    .sheet {
+      background: #fbf4e4; border: 3px solid var(--ink); box-shadow: 6px 6px 0 var(--ink); padding: 16px 18px;
+    }
+    .sheet-head {
+      display: flex; justify-content: space-between; align-items: center;
+      border-bottom: 2px solid var(--ink); padding-bottom: 6px; margin-bottom: 12px; cursor: grab;
+    }
+    .sheet-head:active { cursor: grabbing; }
+    .sheet-head h2 { font-family: 'Cinzel', serif; font-size: 1.02rem; }
+    .grip { font-family: 'IBM Plex Mono', monospace; font-size: .78rem; color: #6b543b; user-select: none; }
+
+    .meteo-strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; border: 2px solid var(--ink); }
+    .meteo-cell { padding: 14px 18px; border-right: 2px solid var(--ink); }
+    .meteo-cell:last-child { border-right: none; }
+    .meteo-lbl { font-family: 'IBM Plex Mono', monospace; font-size: .72rem; text-transform: uppercase; color: #6b543b; font-weight: 700; }
+    .meteo-val { font-family: 'Cinzel', serif; font-size: 1.9rem; font-weight: 900; margin: 4px 0; }
+    .meteo-val.sea { color: var(--sea); }
+    .meteo-sub { font-size: .82rem; font-weight: 700; }
+
+    .wanted-list { display: flex; flex-direction: column; gap: 8px; max-height: 200px; overflow-y: auto; }
+    .wanted-item {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 8px 12px; background: var(--paper-dark); border: 2px solid var(--ink);
+      font-family: 'IBM Plex Mono', monospace; font-size: .8rem;
+    }
+    .wanted-item strong { color: var(--red); }
+
+    @media (max-width: 900px) {
+      body { grid-template-columns: 1fr; }
+      .meteo-strip { grid-template-columns: 1fr; }
+      .meteo-cell { border-right: none; border-bottom: 2px solid var(--ink); }
+    }
+  </style>
+</head>
+<body>
+
+  <aside>
+    <div class="logo">
+      <svg width="42" height="42" viewBox="0 0 64 64" fill="none">
+        <ellipse cx="32" cy="40" rx="28" ry="8" fill="#f4c430" stroke="#24180e" stroke-width="2.5"/>
+        <path d="M16 38C16 24 22 16 32 16C42 16 48 24 48 38Z" fill="#f4c430" stroke="#24180e" stroke-width="2.5"/>
+        <path d="M16.5 34C22 36.5 42 36.5 47.5 34L48 38C42 40.5 22 40.5 16 38Z" fill="#b91c1c"/>
+      </svg>
+      <div>
+        <h1>SUNNY<br>JOURNAL</h1>
+        <small id="clock">--:--:--</small>
+      </div>
+    </div>
+
+    <div class="conn-bar">
+      <span><span id="dot" class="dot"></span><strong id="sig">OFFLINE</strong></span>
+      <span><strong id="pkts">0</strong> trames</span>
+    </div>
+
+    <div class="ctrl-group">
+      <h3>Poste de Vigie</h3>
+      <button id="btn-surv" onclick="toggleSurv()">Activer la surveillance</button>
+      <button id="btn-stop" class="stop" onclick="stopAlert()" disabled>Couper l'alerte</button>
+      <div class="range-wrap">
+        <div style="display:flex;justify-content:space-between;">
+          <span>Fréquence Buzzer</span>
+          <strong id="hz-txt" style="color:#f4c430">1000 Hz</strong>
+        </div>
+        <input type="range" id="hz-range" min="400" max="2500" step="50" value="1000"
+               oninput="document.getElementById('hz-txt').textContent=this.value+' Hz'"
+               onchange="setHz(this.value)">
+      </div>
+    </div>
+
+    <div class="ctrl-group">
+      <h3>Log Pose (LCD)</h3>
+      <div class="lcd-screen">
+        <div>SURV : <span id="lcd-surv">OFF</span></div>
+        <div>ALERTE : <span id="lcd-alert">NON</span></div>
+        <div>BUZZER : <span id="lcd-buz">MUET</span></div>
+      </div>
+    </div>
+
+    <div class="ctrl-group">
+      <h3>Équipage ESP32</h3>
+      <div class="crew-list">
+        <div class="crew-row"><span>Bus MQTT (SW1)</span><span id="st-mqtt" class="st">OFF</span></div>
+        <div class="crew-row"><span>DHT11 (IO17)</span><span id="st-dht" class="st">OFF</span></div>
+        <div class="crew-row"><span>PIR (IO14)</span><span id="st-pir" class="st">OFF</span></div>
+        <div class="crew-row"><span>Buzzer (IO25)</span><span id="st-buz" class="st">OFF</span></div>
+        <div class="crew-row"><span>RGB / WS2812</span><span id="st-rgb" class="st">OFF</span></div>
+        <div class="crew-row"><span>LCD I2C</span><span id="st-lcd" class="st">OFF</span></div>
+      </div>
+    </div>
+
+    <div class="ctrl-group">
+      <h3>Afficher les blocs</h3>
+      <div class="toggle-list">
+        <label><input type="checkbox" data-target="w-meteo" checked> Météo du Navire</label>
+        <label><input type="checkbox" data-target="w-dht" checked> Courbe Temp / Hum</label>
+        <label><input type="checkbox" data-target="w-pir" checked> Vigie Jour / Nuit</label>
+        <label><input type="checkbox" data-target="w-log" checked> Journal des Intrusions</label>
+      </div>
+    </div>
+  </aside>
+
+  <main>
+    <div id="alert-banner" class="alert-banner">ALERTE INTRUSION — BUZZER ACTIF !</div>
+
+    <div class="widget-zone" id="widget-zone">
+      <section class="sheet" id="w-meteo">
+        <div class="sheet-head"><h2>Météo du Navire</h2><span class="grip">⠿ Déplacer</span></div>
+        <div class="meteo-strip">
+          <div class="meteo-cell">
+            <div class="meteo-lbl">Température Moyenne</div>
+            <div class="meteo-val" id="t-moy">-- °C</div>
+            <div class="meteo-sub">Actuelle : <span id="t-now">--</span> °C</div>
+          </div>
+          <div class="meteo-cell">
+            <div class="meteo-lbl">Humidité à Bord</div>
+            <div class="meteo-val sea" id="h-now">-- %</div>
+            <div class="meteo-sub" id="h-lvl">--</div>
+          </div>
+          <div class="meteo-cell">
+            <div class="meteo-lbl">Écarts de la Traversée</div>
+            <div class="meteo-val" style="font-size:1.35rem;padding-top:8px;">
+              <span id="t-min">--</span>° / <span id="t-max">--</span>°
+            </div>
+            <div class="meteo-sub" id="t-cnt">0 relevé</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sheet" id="w-dht">
+        <div class="sheet-head"><h2>Courbe Météo (Temps réel)</h2><span class="grip">⠿ Déplacer</span></div>
+        <canvas id="dhtChart" height="95"></canvas>
+      </section>
+
+      <section class="sheet" id="w-pir">
+        <div class="sheet-head"><h2>Vigie Jour (9h-18h) / Nuit (18h-9h)</h2><span class="grip">⠿ Déplacer</span></div>
+        <canvas id="pirChart" height="95"></canvas>
+      </section>
+
+      <section class="sheet" id="w-log">
+        <div class="sheet-head"><h2>WANTED — Journal des Intrusions (Firebase)</h2><span class="grip">⠿ Déplacer</span></div>
+        <div class="wanted-list" id="logs">
+          <div class="wanted-item" id="no-log"><span>Aucune intrusion enregistrée sur cette traversée.</span></div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+<script>
+  const FB_URL = "https://maison-iot-b2611-default-rtdb.europe-west1.firebasedatabase.app/alertes.json";
+  const PREFIX = "thomas_iot";
+
+  // Drag & drop + sauvegarde disposition et visibilité
+  const zone = document.getElementById('widget-zone');
+  const savedOrder = JSON.parse(localStorage.getItem('sunny_order_v3') || 'null');
+  if (savedOrder) savedOrder.forEach(id => { const el = document.getElementById(id); if (el) zone.appendChild(el); });
+  new Sortable(zone, {
+    animation: 160, handle: '.sheet-head',
+    onEnd: () => localStorage.setItem('sunny_order_v3', JSON.stringify([...zone.children].map(c => c.id)))
+  });
+
+  const savedVis = JSON.parse(localStorage.getItem('sunny_vis_v3') || '{}');
+  document.querySelectorAll('.toggle-list input').forEach(cb => {
+    const id = cb.dataset.target;
+    if (id in savedVis) {
+      cb.checked = savedVis[id];
+      document.getElementById(id).classList.toggle('hidden', !cb.checked);
+    }
+    cb.addEventListener('change', () => {
+      document.getElementById(id).classList.toggle('hidden', !cb.checked);
+      savedVis[id] = cb.checked;
+      localStorage.setItem('sunny_vis_v3', JSON.stringify(savedVis));
+    });
+  });
+
+  setInterval(() => document.getElementById('clock').textContent = new Date().toLocaleTimeString('fr-FR'), 1000);
+
+  Chart.defaults.color = '#24180e';
+  Chart.defaults.borderColor = 'rgba(36,24,14,.15)';
+  const dhtChart = new Chart(document.getElementById('dhtChart'), {
+    type: 'line',
+    data: { labels: [], datasets: [
+      { label: 'Temp (°C)', data: [], borderColor: '#b91c1c', backgroundColor: 'rgba(185,28,28,.1)', borderWidth: 2.5, tension: .25 },
+      { label: 'Hum (%)', data: [], borderColor: '#1d4e68', backgroundColor: 'rgba(29,78,104,.1)', borderWidth: 2.5, tension: .25 }
+    ]}
+  });
+  const pirChart = new Chart(document.getElementById('pirChart'), {
+    type: 'bar',
+    data: { labels: ['Jour (9h-18h)', 'Nuit (18h-9h)'], datasets: [{ label: 'Détections', data: [0, 0], backgroundColor: ['#d99b16', '#1d4e68'], borderColor: '#24180e', borderWidth: 2 }] },
+    options: { scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } } }
+  });
+
+  function niveauHumidite(h) {
+    if (h < 30) return { txt: "Sec", col: "#b45309" };
+    if (h <= 55) return { txt: "Faible / Confort", col: "#15803d" };
+    if (h <= 75) return { txt: "Moyennement humide", col: "#1d4e68" };
+    return { txt: "Très humide", col: "#b91c1c" };
+  }
+
+  let temps = [], pkts = 0, surv = false, prevMvt = false, lastPlot = 0, jour = 0, nuit = 0;
+  let pirOk = false, buzOk = false;
+  const client = mqtt.connect('wss://broker.emqx.io:8084/mqtt');
+
+  client.on('connect', () => {
+    document.getElementById('dot').classList.add('on');
+    document.getElementById('sig').textContent = "ACTIF";
+    client.subscribe(`${PREFIX}/#`);
+  });
+  client.on('offline', () => {
+    document.getElementById('dot').classList.remove('on');
+    document.getElementById('sig').textContent = "INACTIF";
+  });
+
+  client.on('message', (topic, msg) => {
+    let d; try { d = JSON.parse(msg.toString()); } catch { return; }
+    document.getElementById('pkts').textContent = ++pkts;
+
+    if (topic === `${PREFIX}/esp1/sensors`) {
+      if (d.temp != null && d.hum != null && Date.now() - lastPlot >= 2000) {
+        lastPlot = Date.now();
+        dhtChart.data.labels.push(new Date().toLocaleTimeString('fr-FR'));
+        dhtChart.data.datasets[0].data.push(d.temp);
+        dhtChart.data.datasets[1].data.push(d.hum);
+        if (dhtChart.data.labels.length > 20) { dhtChart.data.labels.shift(); dhtChart.data.datasets.forEach(x => x.data.shift()); }
+        dhtChart.update();
+
+        temps.push(d.temp);
+        document.getElementById('t-moy').textContent = (temps.reduce((a,b)=>a+b,0)/temps.length).toFixed(1) + " °C";
+        document.getElementById('t-now').textContent = d.temp;
+        document.getElementById('h-now').textContent = d.hum + " %";
+        const niv = niveauHumidite(d.hum);
+        const elLvl = document.getElementById('h-lvl');
+        elLvl.textContent = niv.txt;
+        elLvl.style.color = niv.col;
+
+        document.getElementById('t-min').textContent = Math.min(...temps).toFixed(1);
+        document.getElementById('t-max').textContent = Math.max(...temps).toFixed(1);
+        document.getElementById('t-cnt').textContent = temps.length + " relevé(s)";
+      }
+      if (d.motion && !prevMvt) {
+        const h = new Date().getHours();
+        (h >= 9 && h < 18) ? jour++ : nuit++;
+        pirChart.data.datasets[0].data = [jour, nuit]; pirChart.update();
+        if (surv) logFirebase();
+      }
+      prevMvt = Boolean(d.motion);
+    }
+
+    if (topic === `${PREFIX}/esp1/status`) {
+      badge('st-mqtt', d.mqtt_enabled && d.online);
+      badge('st-dht', d.dht);
+      pirOk = Boolean(d.pir);
+      badge('st-pir', pirOk);
+      majControles();
+    }
+
+    if (topic === `${PREFIX}/esp2/status`) {
+      const al = Boolean(d.alert);
+      document.getElementById('btn-stop').disabled = !al;
+      document.getElementById('alert-banner').classList.toggle('show', al);
+      document.getElementById('lcd-alert').textContent = al ? "OUI !" : "NON";
+      document.getElementById('lcd-buz').textContent = al ? "SONNE" : "MUET";
+      buzOk = Boolean(d.buzzer);
+      badge('st-buz', buzOk);
+      badge('st-rgb', d.rgb || d.ws2812);
+      badge('st-lcd', d.oled);
+      majControles();
+    }
+  });
+
+  function badge(id, ok) {
+    const el = document.getElementById(id);
+    el.textContent = ok ? "ACTIF" : "INACTIF";
+    el.className = ok ? "st ok" : "st";
+  }
+
+  function majControles() {
+    document.getElementById('hz-range').disabled = !buzOk;
+    document.getElementById('btn-surv').disabled = (!pirOk && !surv);
+  }
+
+  function pub(obj) {
+    const s = JSON.stringify(obj);
+    client.publish(`${PREFIX}/esp1/cmd`, s);
+    client.publish(`${PREFIX}/esp2/cmd`, s);
+  }
+
+  function toggleSurv() {
+    surv = !surv;
+    const b = document.getElementById('btn-surv');
+    b.textContent = surv ? "Surveillance ACTIVE" : "Activer la surveillance";
+    b.classList.toggle('armed', surv);
+    document.getElementById('lcd-surv').textContent = surv ? "ON" : "OFF";
+    pub({ surveillance: surv });
+    if (!surv) pub({ stop_audio: true, alert: false });
+  }
+
+  function stopAlert() { pub({ stop_audio: true, alert: false }); }
+  function setHz(v) { pub({ tone: parseInt(v) }); }
+
+  function addLog(txt) {
+    const empty = document.getElementById('no-log'); if (empty) empty.remove();
+    const div = document.createElement('div');
+    div.className = 'wanted-item';
+    div.innerHTML = `<strong>WANTED : INTRUSION</strong><span>${txt}</span>`;
+    document.getElementById('logs').prepend(div);
+  }
+
+  function logFirebase() {
+    const dt = new Date().toLocaleString('fr-FR');
+    addLog(dt);
+    fetch(FB_URL, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ date: dt, timestamp: Date.now() }) }).catch(()=>{});
+  }
+
+  fetch(FB_URL).then(r=>r.json()).then(d => d && Object.values(d).forEach(x => x?.date && addLog(x.date))).catch(()=>{});
+  majControles();
+</script>
+</body>
+</html>
